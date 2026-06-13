@@ -1794,3 +1794,75 @@ def test_multi_schema_ibis(overlap_pipeline: Pipeline) -> None:
     assert "beta_metric" in cols
     assert "gamma_flag" in cols
     assert events.count().execute() == 6
+
+
+@pytest.fixture(scope="module")
+def null_pipeline(
+    destination_config: DestinationTestConfiguration,
+    module_lance_rest_server: None,
+    auto_module_test_storage,
+    preserve_module_environ_per_destination_config,
+    auto_module_test_run_context,
+) -> Any:
+    """Pipeline with a small resource containing NULL values in a nullable column."""
+    if (
+        destination_config.file_format not in ["parquet", "jsonl"]
+        and destination_config.destination_type == "filesystem"
+    ):
+        pytest.skip(
+            "Test only works for jsonl and parquet on filesystem destination, given:"
+            f" {destination_config.file_format}"
+        )
+
+    @dlt.source
+    def null_src():
+        @dlt.resource(
+            write_disposition="replace",
+            columns={
+                "id": {"data_type": "bigint"},
+                "deleted_at": {"data_type": "text", "nullable": True},
+            },
+        )
+        def null_items():
+            yield [
+                {"id": 1, "deleted_at": "2024-01-01"},
+                {"id": 2, "deleted_at": None},
+                {"id": 3, "deleted_at": None},
+                {"id": 4, "deleted_at": "2024-06-01"},
+            ]
+
+        return null_items
+
+    pipeline = destination_config.setup_pipeline(
+        "null_pipeline", dataset_name="null_test", dev_mode=True
+    )
+    pipeline.run(null_src(), loader_file_format=destination_config.file_format)
+
+    try:
+        yield pipeline
+    finally:
+        drop_pipeline_data(pipeline)
+
+
+@pytest.mark.no_load
+@pytest.mark.essential
+def test_where_null(null_pipeline: Pipeline) -> None:
+    """where/filter with eq None → IS NULL, ne None → IS NOT NULL."""
+    items = null_pipeline.dataset().null_items
+
+    # total rows
+    assert len(items.fetchall()) == 4
+
+    # eq None → IS NULL: 2 rows with NULL deleted_at
+    assert len(items.where("deleted_at", "eq", None).fetchall()) == 2
+
+    # ne None → IS NOT NULL: 2 rows with non-NULL deleted_at
+    assert len(items.where("deleted_at", "ne", None).fetchall()) == 2
+
+    # filter() delegates to where()
+    assert len(items.filter("deleted_at", "eq", None).fetchall()) == 2
+    assert len(items.filter("deleted_at", "ne", None).fetchall()) == 2
+
+    # chained select().where().fetchall()
+    chained = items.select("id", "deleted_at").where("deleted_at", "eq", None).fetchall()
+    assert len(chained) == 2
