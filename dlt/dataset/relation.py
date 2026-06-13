@@ -615,6 +615,19 @@ class Relation(WithSqlClient):
         """
         return self._apply_agg(sge.Min)
 
+    def count(self) -> Self:
+        """Create a `Relation` that counts rows in the current query.
+
+        Unlike `min()`/`max()`, no column selection is required — the current query
+        is wrapped as a subquery and `COUNT(*)` is applied over it.
+        """
+        subquery = self.sqlglot_expression.subquery()
+        count_expr = sge.Count(this=sge.Star())
+        rel = self.__copy__()
+        rel._sqlglot_expression = sge.select(count_expr).from_(subquery)
+        rel._incremental_ctx = None
+        return rel
+
     @overload
     def where(self, column_or_expr: SqlglotExprOrStr) -> Self: ...
 
