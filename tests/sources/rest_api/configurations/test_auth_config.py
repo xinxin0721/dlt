@@ -14,6 +14,7 @@ from dlt.common.typing import TSecretStrValue
 from dlt.common.utils import custom_environ
 from dlt.sources.rest_api import (
     _mask_secrets,
+    _validate_config,
     rest_api_source,
 )
 from dlt.sources.rest_api.config_setup import (
@@ -303,23 +304,41 @@ def test_secret_masking_oauth() -> None:
 
 
 def test_secret_masking_custom_auth() -> None:
+    """Custom AuthConfigBase subclasses get sensitive attrs masked,
+    plain AuthBase subclasses are left untouched."""
+
     class CustomAuthConfigBase(AuthConfigBase):
         def __init__(self, token: str = "sensitive-secret"):
             self.token = token
+
+    class CustomAuthMultiSecret(AuthConfigBase):
+        def __init__(self) -> None:
+            self.api_key = "sensitive-secret"
+            self.password = "sensitive-secret"
+            self.access_token = "sensitive-secret"
+            self.client_secret = "ab"
+            self.safe_field = "visible"
 
     class CustomAuthBase(AuthBase):
         def __init__(self, token: str = "sensitive-secret"):
             self.token = token
 
+    # custom AuthConfigBase: token must be masked
     auth = _mask_secrets(CustomAuthConfigBase())
-    assert "s*****t" not in str(auth)
-    # TODO
-    # assert auth.token == "s*****t"
+    assert auth.token == "s*****t"
+    assert "sensitive-secret" not in str(auth)
 
+    # multiple sensitive attrs
+    auth_multi = _mask_secrets(CustomAuthMultiSecret())
+    assert auth_multi.api_key == "s*****t"
+    assert auth_multi.password == "s*****t"
+    assert auth_multi.access_token == "s*****t"
+    assert auth_multi.client_secret == "*****"
+    assert auth_multi.safe_field == "visible"
+
+    # plain AuthBase: must NOT be masked (not an AuthConfigBase)
     auth_2 = _mask_secrets(CustomAuthBase())  # type: ignore[arg-type]
-    assert "s*****t" not in str(auth_2)
-    # TODO
-    # assert auth_2.token == "s*****t"
+    assert auth_2.token == "sensitive-secret"
 
 
 def test_validation_masks_auth_secrets() -> None:
@@ -340,3 +359,38 @@ def test_validation_masks_auth_secrets() -> None:
         re.search("sensitive-secret", str(e.value)) is None
     ), "unexpectedly printed `sensitive-secret`"
     assert e.match(re.escape("`{'type': 'bearer', 'location': 'header', 'token': 's*****t'}`"))
+
+
+def test_validation_masks_custom_auth_secrets() -> None:
+    """DictValidationException from a custom AuthConfigBase must not leak secrets."""
+
+    class CustomTokenAuth(AuthConfigBase):
+        def __init__(self, token: str):
+            self.token = token
+
+        def __call__(self, r):
+            r.headers["Authorization"] = f"Bearer {self.token}"
+            return r
+
+    # invalid resource field triggers DictValidationException;
+    # error message must contain masked token, not the real one
+    incorrect_config: RESTAPIConfig = {
+        "client": {
+            "base_url": "https://api.example.com",
+        },
+        "resources": [
+            {
+                "name": "posts",
+                "endpoint": {
+                    "path": "/posts",
+                    "auth": CustomTokenAuth(token="sensitive-secret"),
+                },
+                "bad_field": True,
+            }
+        ],
+    }
+    with pytest.raises(dlt.common.exceptions.DictValidationException) as e:
+        _validate_config(incorrect_config)
+    assert re.search("sensitive-secret", str(e.value)) is None, (
+        "unexpectedly printed `sensitive-secret`"
+    )
