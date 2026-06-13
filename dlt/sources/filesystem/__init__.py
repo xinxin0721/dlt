@@ -139,10 +139,11 @@ def filesystem(  # noqa DOC
         reverse = (incremental.row_order == "asc" and incremental.last_value_func is min) or (
             incremental.row_order == "desc" and incremental.last_value_func is max
         )
+        # use file_url as deterministic tie-breaker for files with equal cursor values
         iter_ = iter(
             sorted(
                 list(glob_files(fs_client, bucket_url, file_glob)),
-                key=lambda f_: f_[incremental.cursor_path],  # type: ignore[literal-required]
+                key=lambda f_: (f_[incremental.cursor_path], f_["file_url"]),  # type: ignore[literal-required]
                 reverse=reverse,
             )
         )

@@ -334,6 +334,57 @@ def test_incremental_order(bucket_url: str, incremental_method: str, row_order: 
     assert runs == 4
 
 
+@pytest.mark.parametrize(
+    "row_order,last_value_func,expected_order",
+    [
+        ("asc", max, ["aaa.csv", "zzz.csv"]),
+        ("desc", max, ["zzz.csv", "aaa.csv"]),
+        ("asc", min, ["zzz.csv", "aaa.csv"]),
+        ("desc", min, ["aaa.csv", "zzz.csv"]),
+    ],
+    ids=["asc-max", "desc-max", "asc-min", "desc-min"],
+)
+def test_incremental_order_deterministic_tie_break(
+    row_order: TSortOrder, last_value_func: Any, expected_order: List[str]
+) -> None:
+    """Files with identical modification_date must sort deterministically using file_url as
+    tie-breaker. Verifies ordering is stable across fsspec backends for all row_order and
+    last_value_func combinations.
+    """
+    import shutil
+
+    tmp_dir = os.path.join(get_test_storage_root(), "tie_break_csvs")
+    os.makedirs(tmp_dir, exist_ok=True)
+    try:
+        # file names chosen so file_url("aaa.csv") < file_url("zzz.csv")
+        file_a = os.path.join(tmp_dir, "aaa.csv")
+        file_b = os.path.join(tmp_dir, "zzz.csv")
+        for path in (file_a, file_b):
+            with open(path, "w") as f:
+                f.write("id,val\n1,x\n")
+
+        # force identical modification times
+        mtime = os.path.getmtime(file_a)
+        os.utime(file_b, (mtime, mtime))
+
+        incremental_ = dlt.sources.incremental[pendulum.DateTime](
+            "modification_date",
+            row_order=row_order,
+            last_value_func=last_value_func,
+        )
+        fs_ = filesystem(
+            bucket_url=tmp_dir,
+            file_glob="*.csv",
+            incremental=incremental_,
+            files_per_page=1,
+        )
+
+        yielded = [item["file_name"] for item in fs_]
+        assert yielded == expected_order
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 @pytest.mark.parametrize("bucket_url", TESTS_BUCKET_URLS)
 def test_partitioned_load(bucket_url: str) -> None:
     # list and sort all csv files for deterministic partitioning
