@@ -615,6 +615,14 @@ class Relation(WithSqlClient):
         """
         return self._apply_agg(sge.Min)
 
+    def count(self) -> Self:
+        """Create a `Relation` with `COUNT(*)` applied."""
+        subquery = self.sqlglot_expression.subquery()
+        new_expr = sge.select(sge.Count(this=sge.Star())).from_(subquery)
+        rel = self.__copy__()
+        rel._sqlglot_expression = merge_subqueries(new_expr)
+        return rel
+
     @overload
     def where(self, column_or_expr: SqlglotExprOrStr) -> Self: ...
 

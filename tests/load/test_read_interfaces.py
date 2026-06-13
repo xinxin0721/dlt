@@ -982,6 +982,25 @@ def test_min_max(populated_pipeline: Pipeline) -> None:
 
 @pytest.mark.no_load
 @pytest.mark.essential
+def test_count(populated_pipeline: Pipeline) -> None:
+    items = populated_pipeline.dataset().items
+    total_records = _total_records(populated_pipeline.destination.destination_type)
+
+    # count all rows
+    assert items.count().fetchscalar() == total_records
+
+    # count after where
+    assert items.where("id", "lt", 10).count().fetchscalar() == 10
+
+    # count after select (single column)
+    assert items.select("id").count().fetchscalar() == total_records
+
+    # count after select (multiple columns) — unlike min/max, no single-column restriction
+    assert items.select("id", "decimal").count().fetchscalar() == total_records
+
+
+@pytest.mark.no_load
+@pytest.mark.essential
 def test_unknown_table_access(populated_pipeline: Pipeline) -> None:
     match = "Table `unknown_table` not found"
     dataset = populated_pipeline.dataset()
