@@ -334,6 +334,37 @@ def test_incremental_order(bucket_url: str, incremental_method: str, row_order: 
     assert runs == 4
 
 
+@pytest.mark.parametrize(
+    "row_order", ("asc", "desc"), ids=("asc", "desc")
+)
+def test_incremental_order_same_modification_date(
+    tmp_path: Any, row_order: TSortOrder
+) -> None:
+    """Files with identical modification_date are tie-broken by file_url."""
+    # create two CSV files with identical content
+    for name in ("a.csv", "b.csv"):
+        (tmp_path / name).write_text("id,val\n1,foo\n")
+    # force identical mtime so primary sort key is equal
+    fixed_time = 1_700_000_000.0
+    for name in ("a.csv", "b.csv"):
+        os.utime(tmp_path / name, (fixed_time, fixed_time))
+
+    bucket_url = str(tmp_path)
+    incremental_ = dlt.sources.incremental[pendulum.DateTime](
+        "modification_date",
+        row_order=row_order,
+        last_value_func=max,
+    )
+    fs_ = filesystem(
+        bucket_url=bucket_url, file_glob="*.csv", incremental=incremental_, files_per_page=1
+    )
+    file_names = [item["file_name"] for item in fs_]
+    if row_order == "asc":
+        assert file_names == ["a.csv", "b.csv"]
+    else:
+        assert file_names == ["b.csv", "a.csv"]
+
+
 @pytest.mark.parametrize("bucket_url", TESTS_BUCKET_URLS)
 def test_partitioned_load(bucket_url: str) -> None:
     # list and sort all csv files for deterministic partitioning

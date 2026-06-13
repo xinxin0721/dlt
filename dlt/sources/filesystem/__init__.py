@@ -142,7 +142,7 @@ def filesystem(  # noqa DOC
         iter_ = iter(
             sorted(
                 list(glob_files(fs_client, bucket_url, file_glob)),
-                key=lambda f_: f_[incremental.cursor_path],  # type: ignore[literal-required]
+                key=lambda f_: (f_[incremental.cursor_path], f_["file_url"]),  # type: ignore[literal-required]
                 reverse=reverse,
             )
         )
