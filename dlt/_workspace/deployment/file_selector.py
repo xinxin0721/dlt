@@ -10,7 +10,7 @@ from dlt._workspace._workspace_context import WorkspaceRunContext
 from dlt._workspace.profile import LOCAL_PROFILES
 
 
-# fallback ignore patterns used when no ignore file is found in the workspace
+# default ignore patterns always applied to exclude common local/build artifacts
 DEFAULT_IGNORES: List[str] = [
     "__pycache__/",
     "*.py[cod]",
@@ -63,15 +63,14 @@ class WorkspaceFileSelector(BaseFileSelector):
         from pathspec import PathSpec
 
         patterns: List[str] = [f"{self.settings_dir.relative_to(self.root_path)}/"]
+        patterns.extend(DEFAULT_IGNORES)
 
-        # load ignore file if exists, otherwise fall back to default ignores
+        # layer project ignore file on top of defaults
         ignore_path = self.root_path / self.ignore_file
         if ignore_path.exists():
             with ignore_path.open("r", encoding="utf-8") as f:
                 patterns.extend(f.read().splitlines())
             self.ignore_file_found = True
-        else:
-            patterns.extend(DEFAULT_IGNORES)
 
         # Add caller-provided excludes
         patterns.extend(additional_excludes)

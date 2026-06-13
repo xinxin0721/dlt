@@ -110,21 +110,47 @@ def test_default_ignores_applied_without_ignore_file() -> None:
         assert "empty_file.py" in files
 
 
-def test_default_ignores_not_applied_with_ignore_file() -> None:
-    """DEFAULT_IGNORES patterns are NOT applied when an ignore file exists."""
+@pytest.mark.parametrize(
+    "with_additional_exclude",
+    [True, False],
+    ids=["with_additional_exclude", "without_additional_exclude"],
+)
+def test_default_ignores_applied_with_ignore_file(with_additional_exclude: bool) -> None:
+    """DEFAULT_IGNORES exclude sensitive files even when a project ignore file is present."""
     with isolated_workspace("default") as ctx:
         root = Path(ctx.run_dir)
-        # create a directory that would be excluded by DEFAULT_IGNORES
-        venv_dir = root / ".venv"
-        venv_dir.mkdir(exist_ok=True)
-        (venv_dir / "somefile").write_text("x")
 
-        # .ignorefile exists and only excludes /empty_file.py
-        selector = WorkspaceFileSelector(ctx, ignore_file=".ignorefile")
+        # create files that DEFAULT_IGNORES should catch
+        (root / ".venv").mkdir()
+        (root / ".venv" / "somefile").write_text("x")
+        (root / ".pytest_cache").mkdir()
+        (root / ".pytest_cache" / "somefile").write_text("x")
+        (root / ".env").write_text("SECRET=xxx")
+        (root / "module.pyc").write_text("x")
+
+        additional_excludes = ["additional_exclude/"] if with_additional_exclude else None
+        # .ignorefile exists and excludes /empty_file.py
+        selector = WorkspaceFileSelector(
+            ctx, additional_excludes=additional_excludes, ignore_file=".ignorefile"
+        )
         files = {rel.as_posix() for _, rel in selector}
 
-        # .venv/ is NOT in .ignorefile, so it should appear (DEFAULT_IGNORES not used)
-        assert ".venv/somefile" in files
+        # sensitive files excluded by DEFAULT_IGNORES
+        for name in [".venv/somefile", ".pytest_cache/somefile", ".env", "module.pyc"]:
+            assert name not in files, f"{name} should be excluded by DEFAULT_IGNORES"
+
+        # project ignore file rule still works
+        assert "empty_file.py" not in files
+
+        # normal files preserved
+        assert "ducklake_pipeline.py" in files
+        assert ".ignorefile" in files
+
+        # additional_excludes still filters
+        if with_additional_exclude:
+            assert "additional_exclude/empty_file.py" not in files
+        else:
+            assert "additional_exclude/empty_file.py" in files
 
 
 def test_configuration_file_selector() -> None:
