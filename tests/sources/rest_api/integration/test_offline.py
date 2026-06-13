@@ -2020,6 +2020,58 @@ def test_dependent_resource_parallelized_with_include_from_parent(mock_api_serve
     )
 
 
+@pytest.mark.parametrize("parallelized", [False, True], ids=["serial", "parallel"])
+def test_dependent_resource_single_object_with_include_from_parent(
+    mock_api_server, parallelized
+):
+    """Test that include_from_parent works when the child endpoint returns a single JSON
+    object (not a list). Each post_detail response is one dict; _posts_title must be
+    appended from the parent record, not iterated over the dict's keys."""
+    pipeline = dlt.pipeline(
+        pipeline_name="rest_api_mock",
+        destination="duckdb",
+        dataset_name="rest_api_mock",
+        dev_mode=True,
+    )
+
+    mock_source = rest_api_source(
+        {
+            "client": {"base_url": "https://api.example.com"},
+            "resources": [
+                "posts",
+                {
+                    "name": "post_details",
+                    "parallelized": parallelized,
+                    "endpoint": {
+                        "path": "posts/{resources.posts.id}",
+                    },
+                    "include_from_parent": ["title"],
+                },
+            ],
+        }
+    )
+
+    load_info = pipeline.run(mock_source)
+    assert_load_info(load_info)
+    table_counts = load_table_counts(pipeline)
+
+    assert table_counts.keys() == {"posts", "post_details"}
+    expected_posts = DEFAULT_PAGE_SIZE * DEFAULT_TOTAL_PAGES
+    assert table_counts["posts"] == expected_posts
+    # each post yields exactly one detail object (single-object response)
+    assert table_counts["post_details"] == expected_posts
+
+    # verify _posts_title is populated from the parent
+    with pipeline.sql_client() as client:
+        post_details_table = client.make_qualified_table_name("post_details")
+
+    assert_query_column(
+        pipeline,
+        f"SELECT _posts_title FROM {post_details_table} ORDER BY id LIMIT 5",
+        ["Post 0", "Post 1", "Post 2", "Post 3", "Post 4"],
+    )
+
+
 def test_dependent_resource_parallelized_with_incremental(mock_api_server):
     """Test that parallelized dependent resources work correctly with incremental.
 
