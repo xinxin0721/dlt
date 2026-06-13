@@ -2,6 +2,7 @@ import base64
 import pytest
 from dlt.common import json
 from dlt.sources.helpers.requests import Response
+from dlt.sources.helpers.rest_client.client import raise_for_status
 from dlt.sources.helpers.rest_client.exceptions import IgnoreResponseException
 from dlt.sources.rest_api import create_response_hooks, rest_api_source
 from dlt.extract.exceptions import ResourceExtractionError
@@ -357,3 +358,64 @@ def test_auth_overwrites_for_specific_endpoints(mock_api_server, mocker):
 
     list(mock_source.with_resources("posts").add_limit(1))
     mock_response_hook.assert_called_once()
+
+
+def test_ignore_404_only_500_still_raises_via_fallback(mock_api_server):
+    """Ignoring 404 must not suppress a 500 — fallback raise_for_status still fires."""
+    mock_source = make_mock_source_for_response_actions(
+        dependent_endpoint_path="posts/{post_id}/some_details_500",
+        response_actions=[
+            {
+                "status_code": 404,
+                "action": "ignore",
+            },
+        ],
+    )
+
+    with pytest.raises(ResourceExtractionError) as exc_info:
+        list(mock_source.with_resources("posts", "post_details").add_limit(1))
+
+    assert exc_info.match("500 Server Error")
+
+
+def test_fallback_is_last_hook_in_chain(mock_api_server, mocker):
+    """The raise_for_status fallback is always the last hook in the response chain."""
+
+    def custom_hook(response: Response, *args, **kwargs) -> Response:
+        return response
+
+    mock_custom_hook = mocker.Mock(side_effect=custom_hook)
+
+    response_actions = [
+        mock_custom_hook,
+        {"status_code": 404, "action": "ignore"},
+    ]
+    hooks = create_response_hooks(response_actions)
+    response_hooks = hooks["response"]
+
+    # 1 custom hook + 1 ignore hook + 1 fallback = 3
+    assert len(response_hooks) == 3
+    # fallback raise_for_status is always the last hook
+    assert response_hooks[-1] is raise_for_status
+
+    # end-to-end: 404 is silently ignored, no fallback error
+    mock_source = rest_api_source(
+        {
+            "client": {"base_url": "https://api.example.com"},
+            "resources": [
+                {
+                    "name": "post_details",
+                    "endpoint": {
+                        "path": "posts/0/some_details_404",
+                        "response_actions": response_actions,
+                    },
+                },
+            ],
+        }
+    )
+
+    # post_id=0 returns 200 with body; no 404 encountered here so no error
+    res = list(mock_source.with_resources("post_details"))
+    assert res == [{"id": 0, "body": "Post body 0"}]
+    mock_custom_hook.assert_called_once()
+
