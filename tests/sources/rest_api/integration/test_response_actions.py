@@ -3,6 +3,7 @@ import pytest
 from dlt.common import json
 from dlt.sources.helpers.requests import Response
 from dlt.sources.helpers.rest_client.exceptions import IgnoreResponseException
+from dlt.sources.helpers.rest_client.client import raise_for_status
 from dlt.sources.rest_api import create_response_hooks, rest_api_source
 from dlt.extract.exceptions import ResourceExtractionError
 
@@ -184,6 +185,51 @@ def test_non_empty_response_actions_raise_on_error_by_default(mock_api_server):
     assert exc_info.match("422 Client Error")
 
 
+def test_ignore_404_fallback_raises_on_500(mock_api_server):
+    """Ignoring only 404 must let 500 responses propagate through the fallback."""
+    mock_source = make_mock_source_for_response_actions(
+        dependent_endpoint_path="posts/{post_id}/some_details_404_others_500",
+        response_actions=[
+            {
+                "status_code": 404,
+                "action": "ignore",
+            },
+        ],
+    )
+
+    with pytest.raises(ResourceExtractionError) as exc_info:
+        list(mock_source.with_resources("posts", "post_details").add_limit(1))
+
+    assert exc_info.match("500 Server Error")
+
+
+def test_ignore_404_does_not_enter_fallback(mock_api_server):
+    """A 404 caught by an ignore action must never reach the raise_for_status fallback."""
+    hooks = create_response_hooks([{"status_code": 404, "action": "ignore"}])
+    response_hooks = hooks["response"]
+
+    # fallback is last
+    assert response_hooks[-1].__name__ == "raise_for_status"
+
+    # simulate a 404 response — the ignore hook raises before fallback runs
+    mock_resp = Response()
+    mock_resp.status_code = 404
+    mock_resp._content = b'{"error": "not found"}'
+    mock_resp.encoding = "utf-8"
+
+    with pytest.raises(IgnoreResponseException):
+        response_hooks[0](mock_resp)
+
+    # simulate a 200 response — ignore hook is a no-op, fallback is harmless
+    ok_resp = Response()
+    ok_resp.status_code = 200
+    ok_resp._content = b'{"ok": true}'
+    ok_resp.encoding = "utf-8"
+
+    response_hooks[0](ok_resp)  # no-op: status_code != 404
+    response_hooks[1](ok_resp)  # raise_for_status: 200 is fine
+
+
 def test_response_action_on_status_code(mock_api_server, mocker):
     def custom_hook(response, *args, **kwargs):
         raise IgnoreResponseException
@@ -293,6 +339,7 @@ def test_response_actions_called_in_order(mock_api_server, mocker):
     ]
     hooks = create_response_hooks(response_actions)
     assert len(hooks.get("response")) == 3  # 2 custom hooks + 1 fallback hook
+    assert hooks["response"][-1] is raise_for_status
 
     mock_source = rest_api_source(
         {

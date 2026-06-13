@@ -9,6 +9,7 @@ from dlt.sources.rest_api.config_setup import (
     create_response_hooks,
     _handle_response_action,
 )
+from dlt.sources.helpers.rest_client.client import raise_for_status
 from dlt.sources.rest_api.typing import (
     RESTAPIConfig,
     ResponseAction,
@@ -76,6 +77,27 @@ def test_parses_hooks_from_response_actions(mocker):
     assert (None, [hook_1, hook_2]) == _handle_response_action(
         response, {"status_code": 200, "action": [hook_1, hook_2]}
     )
+
+
+def test_fallback_raise_for_status_is_last_hook():
+    def custom_hook(response, *args, **kwargs):
+        return response
+
+    # single ignore action
+    hooks = create_response_hooks([{"status_code": 404, "action": "ignore"}])
+    assert hooks["response"][-1] is raise_for_status
+
+    # mixed: custom hook + ignore + callable action
+    hooks = create_response_hooks([
+        custom_hook,
+        {"status_code": 404, "action": "ignore"},
+        {"status_code": 200, "action": custom_hook},
+    ])
+    assert len(hooks["response"]) == 4
+    assert hooks["response"][-1] is raise_for_status
+    # all hooks before the fallback are NOT raise_for_status
+    for hook in hooks["response"][:-1]:
+        assert hook is not raise_for_status
 
 
 def test_config_validation_for_response_actions(mocker):

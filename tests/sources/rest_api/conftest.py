@@ -246,6 +246,19 @@ def mock_api_server():
                 context.status_code = 422
                 return None
 
+        @router.get(r"/posts/\d+/some_details_404_others_500")
+        def post_detail_404_500(request, context):
+            """Return 404 for post with id 1. Return 500 for post with id > 1."""
+            post_id = int(request.url.split("/")[-2])
+            if post_id < 1:
+                return {"id": post_id, "body": f"Post body {post_id}"}
+            elif post_id == 1:
+                context.status_code = 404
+                return {"error": f"Post with id {post_id} not found"}
+            else:
+                context.status_code = 500
+                return {"error": "Internal server error"}
+
         @router.get(r"/posts/\d+/some_details_204")
         def post_detail_204(request, context):
             """Return 204  No Content for post with id > 0. Used to test ignoring 204 responses."""
