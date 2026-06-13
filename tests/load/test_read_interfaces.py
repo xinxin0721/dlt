@@ -1008,21 +1008,35 @@ def test_schema_arg(populated_pipeline: Pipeline) -> None:
     assert dataset.schema.name == populated_pipeline.default_schema_name
     assert "items" in dataset.schema.tables
 
-    # if setting a different schema, default schema with dataset name will be used
-    populated_pipeline.dataset(schema="source")
-    assert dataset.schema.name == "source"
-    assert "items" in dataset.schema.tables
+    # selecting the default schema by string name
+    source_dataset = populated_pipeline.dataset(schema="source")
+    assert source_dataset.schema.name == "source"
+    assert "items" in source_dataset.schema.tables
+    assert "digits" not in source_dataset.schema.tables
 
-    # explicit schema object is OK
-    dataset = populated_pipeline.dataset(schema=Schema("unknown_schema"))
-    assert dataset.schema.name == "unknown_schema"
-    assert "items" not in dataset.schema.tables
+    # explicit Schema object for an unknown schema yields empty tables
+    unknown_dataset = populated_pipeline.dataset(schema=Schema("unknown_schema"))
+    assert unknown_dataset.schema.name == "unknown_schema"
+    assert "items" not in unknown_dataset.schema.tables
+    assert "digits" not in unknown_dataset.schema.tables
 
-    # providing the schema name of the right schema will load it
-    dataset = populated_pipeline.dataset(schema="aleph")
-    assert dataset.schema.name == "aleph"
-    assert "digits" in dataset.schema.tables
-    dataset.digits.fetchall()
+    # providing the schema name of an existing schema loads its tables
+    aleph_dataset = populated_pipeline.dataset(schema="aleph")
+    assert aleph_dataset.schema.name == "aleph"
+    assert "digits" in aleph_dataset.schema.tables
+    assert "items" not in aleph_dataset.schema.tables
+    aleph_dataset.digits.fetchall()
+
+    # non-existent schema name yields empty schema with that name
+    missing_dataset = populated_pipeline.dataset(schema="no_such_schema")
+    assert missing_dataset.schema.name == "no_such_schema"
+    assert "items" not in missing_dataset.schema.tables
+    assert "digits" not in missing_dataset.schema.tables
+
+    # after selecting other schemas, default dataset remains unaffected
+    default_dataset = populated_pipeline.dataset()
+    assert default_dataset.schema.name == populated_pipeline.default_schema_name
+    assert "items" in default_dataset.schema.tables
 
 
 @pytest.mark.no_load

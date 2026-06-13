@@ -535,6 +535,36 @@ def test_pipeline_dataset_with_explicit_schema(
     assert [s.name for s in ds.schemas] == expected_names
     assert ds.schema.name == expected_names[0]
     assert ds._pipeline_name == multi_schema_pipeline.pipeline_name
+    # default schema always has crm tables
+    assert "users" in ds.schema.tables
+    assert "products" in ds.schema.tables
+    # inventory tables appear in the dataset only when inventory schema is included
+    if "inventory" in expected_names:
+        assert "warehouses" in ds.tables
+    else:
+        assert "warehouses" not in ds.tables
+
+
+def test_pipeline_dataset_nonexistent_schema(
+    multi_schema_pipeline: dlt.Pipeline,
+) -> None:
+    """Non-existent schemas yield empty table sets; default dataset is unaffected."""
+    # string name for a missing schema
+    ds_str = multi_schema_pipeline.dataset(schema="no_such_schema")
+    assert ds_str.schema.name == "no_such_schema"
+    assert "users" not in ds_str.schema.tables
+    assert "warehouses" not in ds_str.schema.tables
+
+    # explicit Schema object for a missing schema
+    ds_obj = multi_schema_pipeline.dataset(schema=Schema("also_missing"))
+    assert ds_obj.schema.name == "also_missing"
+    assert "users" not in ds_obj.schema.tables
+    assert "warehouses" not in ds_obj.schema.tables
+
+    # default dataset still points to the default schema
+    ds_default = multi_schema_pipeline.dataset()
+    assert ds_default.schema.name == multi_schema_pipeline.default_schema_name
+    assert "users" in ds_default.schema.tables
 
 
 def test_pipeline_dataset_with_empty_schema_sequence(
