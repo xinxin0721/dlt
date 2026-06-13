@@ -2020,6 +2020,52 @@ def test_dependent_resource_parallelized_with_include_from_parent(mock_api_serve
     )
 
 
+@pytest.mark.parametrize("parallelized", [False, True], ids=["sequential", "parallelized"])
+def test_dependent_resource_single_object_with_include_from_parent(
+    mock_api_server, parallelized
+):
+    """Single-object endpoint with include_from_parent populates parent fields correctly."""
+    pipeline = dlt.pipeline(
+        pipeline_name="rest_api_mock",
+        destination="duckdb",
+        dataset_name="rest_api_mock",
+        dev_mode=True,
+    )
+
+    mock_source = rest_api_source(
+        {
+            "client": {"base_url": "https://api.example.com"},
+            "resources": [
+                "posts",
+                {
+                    "name": "post_details",
+                    "parallelized": parallelized,
+                    "endpoint": "posts/{resources.posts.id}",
+                    "include_from_parent": ["title"],
+                },
+            ],
+        }
+    )
+
+    load_info = pipeline.run(mock_source)
+    assert_load_info(load_info)
+    table_counts = load_table_counts(pipeline)
+
+    total_posts = DEFAULT_PAGE_SIZE * DEFAULT_TOTAL_PAGES
+    assert table_counts["posts"] == total_posts
+    assert table_counts["post_details"] == total_posts
+
+    with pipeline.sql_client() as client:
+        post_details_table = client.make_qualified_table_name("post_details")
+
+    # _posts_title populated from parent
+    assert_query_column(
+        pipeline,
+        f"SELECT _posts_title FROM {post_details_table} ORDER BY id LIMIT 5",
+        [f"Post {i}" for i in range(5)],
+    )
+
+
 def test_dependent_resource_parallelized_with_incremental(mock_api_server):
     """Test that parallelized dependent resources work correctly with incremental.
 

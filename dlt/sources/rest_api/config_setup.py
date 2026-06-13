@@ -1073,8 +1073,12 @@ def paginate_dependent_resource(
             hooks=hooks,
         ):
             if processed_data.parent_record:
-                for child_record in child_page:
-                    child_record.update(processed_data.parent_record)
+                if isinstance(child_page, dict):
+                    child_page.update(processed_data.parent_record)
+                    child_page = [child_page]
+                else:
+                    for child_record in child_page:
+                        child_record.update(processed_data.parent_record)
             yield child_page
 
     for item in items:
@@ -1083,7 +1087,13 @@ def paginate_dependent_resource(
             def _deferred(
                 item: Dict[str, Any] = item, params: Dict[str, Any] = params
             ) -> List[Any]:
-                return [record for page in _fetch_for_item(item, params) for record in page]
+                results: List[Any] = []
+                for page in _fetch_for_item(item, params):
+                    if isinstance(page, dict):
+                        results.append(page)
+                    else:
+                        results.extend(page)
+                return results
 
             yield _deferred
         else:
