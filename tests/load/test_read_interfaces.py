@@ -141,7 +141,21 @@ def create_test_source(destination_type: str, table_format: TTableFormat) -> Dlt
                 for i in range(total_records)
             ]
 
-        return [items, double_items, orderable_in_chain]
+        @dlt.resource(
+            table_format=table_format,
+            write_disposition="replace",
+            columns={
+                "id": {"data_type": "bigint"},
+                "nullable_col": {"data_type": "bigint", "nullable": True},
+            },
+        )
+        def nullable_items():
+            yield from [
+                {"id": i, "nullable_col": None if i % 3 == 0 else i}
+                for i in range(10)
+            ]
+
+        return [items, double_items, orderable_in_chain, nullable_items]
 
     return source()
 
@@ -844,6 +858,26 @@ def test_where(populated_pipeline: Pipeline) -> None:
     assert "Received invalid value `operator=wrong`" in py_exc.value.args[0]
 
     assert total_records - 3 == len(not_in_rows)
+
+
+@pytest.mark.no_load
+@pytest.mark.essential
+def test_where_null(populated_pipeline: Pipeline) -> None:
+    """where(col, eq, None) generates IS NULL; where(col, ne, None) generates IS NOT NULL."""
+    nullable = populated_pipeline.dataset().nullable_items
+
+    # eq None → IS NULL
+    null_rows = nullable.where("nullable_col", "eq", None).fetchall()
+    assert len(null_rows) == 4
+    assert {r[0] for r in null_rows} == {0, 3, 6, 9}
+
+    # ne None → IS NOT NULL
+    not_null_rows = nullable.where("nullable_col", "ne", None).fetchall()
+    assert len(not_null_rows) == 6
+
+    # chained select + where
+    selected = nullable.select("id", "nullable_col").where("nullable_col", "eq", None).fetchall()
+    assert len(selected) == 4
 
 
 @pytest.mark.no_load

@@ -689,6 +689,10 @@ class Relation(WithSqlClient):
         elif operator == "not_in":
             exprs = value_expr.expressions if isinstance(value_expr, sge.Tuple) else [value_expr]
             condition = sge.Not(this=sge.In(this=column, expressions=exprs))
+        elif value is None and operator == "eq":
+            condition = sge.Is(this=column, expression=sge.Null())
+        elif value is None and operator == "ne":
+            condition = sge.Not(this=sge.Is(this=column, expression=sge.Null()))
         else:
             condition = condition_cls(this=column, expression=value_expr)
 
