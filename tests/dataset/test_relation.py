@@ -545,6 +545,48 @@ def test_pipeline_dataset_with_empty_schema_sequence(
         ds.schema
 
 
+def test_schema_selection_does_not_mutate_default(
+    multi_schema_pipeline: dlt.Pipeline,
+) -> None:
+    """Selecting a schema returns a new Dataset; the default Dataset is unchanged."""
+
+    default_ds = multi_schema_pipeline.dataset()
+    default_schema_name = default_ds.schema.name
+    default_schema_count = len(default_ds.schemas)
+    default_schema_names = {s.name for s in default_ds.schemas}
+
+    # string schema: new dataset scoped to that schema only
+    inventory_ds = multi_schema_pipeline.dataset(schema="inventory")
+    assert inventory_ds.schema.name == "inventory"
+    assert {"items", "warehouses"} <= set(inventory_ds.schema.tables)
+    assert "users" not in inventory_ds.schema.tables
+    assert len(inventory_ds.schemas) == 1
+
+    # default dataset unchanged
+    assert default_ds.schema.name == default_schema_name
+    assert len(default_ds.schemas) == default_schema_count
+    assert {s.name for s in default_ds.schemas} == default_schema_names
+
+    # explicit Schema object with known name
+    crm_schema = multi_schema_pipeline.schemas["crm"]
+    crm_ds = multi_schema_pipeline.dataset(schema=crm_schema)
+    assert crm_ds.schema.name == "crm"
+    assert {"users", "products"} <= set(crm_ds.schema.tables)
+    assert "items" not in crm_ds.schema.tables
+    assert len(crm_ds.schemas) == 1
+
+    # non-existent schema: empty schema, no data tables
+    missing_ds = multi_schema_pipeline.dataset(schema="ghost")
+    assert missing_ds.schema.name == "ghost"
+    assert set(missing_ds.schema.data_table_names()) == set()
+    assert len(missing_ds.schemas) == 1
+
+    # default dataset still unchanged after all selections
+    assert default_ds.schema.name == default_schema_name
+    assert len(default_ds.schemas) == default_schema_count
+    assert {s.name for s in default_ds.schemas} == default_schema_names
+
+
 @dlt.source
 def src_a():
     @dlt.resource(name="shared_users")
