@@ -10,7 +10,7 @@ from dlt._workspace._workspace_context import WorkspaceRunContext
 from dlt._workspace.profile import LOCAL_PROFILES
 
 
-# fallback ignore patterns used when no ignore file is found in the workspace
+# default ignore patterns always applied to protect sensitive and build artifacts
 DEFAULT_IGNORES: List[str] = [
     "__pycache__/",
     "*.py[cod]",
@@ -42,8 +42,9 @@ class BaseFileSelector(Iterable[Tuple[Path, Path]]):
 class WorkspaceFileSelector(BaseFileSelector):
     """Iterates files in workspace respecting ignore patterns and excluding workspace internals.
 
-    Uses gitignore-style patterns from a configurable ignore file (default .gitignore). Additional
-    patterns can be provided as relative paths from workspace root. Settings directory is always excluded.
+    DEFAULT_IGNORES are always applied to protect sensitive files and build artifacts.
+    Project ignore file patterns (default .gitignore) and additional_excludes are layered on top.
+    Settings directory is always excluded.
     """
 
     def __init__(
@@ -59,21 +60,26 @@ class WorkspaceFileSelector(BaseFileSelector):
         self.ignore_spec: "PathSpec" = self._build_pathspec(additional_excludes or [])
 
     def _build_pathspec(self, additional_excludes: List[str]) -> "PathSpec":
-        """Build PathSpec from ignore file + defaults + additional excludes"""
+        """Build PathSpec from defaults + ignore file + additional excludes.
+
+        DEFAULT_IGNORES are always applied so sensitive files (.env, .venv/, etc.)
+        never leak into the package regardless of project ignore file contents.
+        """
         from pathspec import PathSpec
 
         patterns: List[str] = [f"{self.settings_dir.relative_to(self.root_path)}/"]
 
-        # load ignore file if exists, otherwise fall back to default ignores
+        # always apply default ignores to protect sensitive files
+        patterns.extend(DEFAULT_IGNORES)
+
+        # layer project ignore file on top if it exists
         ignore_path = self.root_path / self.ignore_file
         if ignore_path.exists():
             with ignore_path.open("r", encoding="utf-8") as f:
                 patterns.extend(f.read().splitlines())
             self.ignore_file_found = True
-        else:
-            patterns.extend(DEFAULT_IGNORES)
 
-        # Add caller-provided excludes
+        # add caller-provided excludes
         patterns.extend(additional_excludes)
 
         return PathSpec.from_lines("gitignore", patterns)
