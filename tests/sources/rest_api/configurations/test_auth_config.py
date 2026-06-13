@@ -312,14 +312,53 @@ def test_secret_masking_custom_auth() -> None:
             self.token = token
 
     auth = _mask_secrets(CustomAuthConfigBase())
-    assert "s*****t" not in str(auth)
-    # TODO
-    # assert auth.token == "s*****t"
+    assert auth.token == "s*****t"  # type: ignore[attr-defined]
 
+    # plain requests AuthBase is still skipped
     auth_2 = _mask_secrets(CustomAuthBase())  # type: ignore[arg-type]
-    assert "s*****t" not in str(auth_2)
-    # TODO
-    # assert auth_2.token == "s*****t"
+    assert auth_2.token == "sensitive-secret"  # type: ignore[attr-defined]
+
+
+def test_secret_masking_custom_auth_multiple_keys() -> None:
+    class MultiSecretAuth(AuthConfigBase):
+        def __init__(self) -> None:
+            self.token = "sensitive-secret"
+            self.api_key = "sensitive-secret"
+            self.password = "sensitive-secret"
+            self.client_secret = "sensitive-secret"
+            self.access_token = "sensitive-secret"
+            self.non_secret = "visible"
+
+    auth = _mask_secrets(MultiSecretAuth())
+    assert auth.token == "s*****t"  # type: ignore[attr-defined]
+    assert auth.api_key == "s*****t"  # type: ignore[attr-defined]
+    assert auth.password == "s*****t"  # type: ignore[attr-defined]
+    assert auth.client_secret == "s*****t"  # type: ignore[attr-defined]
+    assert auth.access_token == "s*****t"  # type: ignore[attr-defined]
+    assert auth.non_secret == "visible"  # type: ignore[attr-defined]
+
+
+def test_validation_masks_custom_auth_secrets() -> None:
+    class CustomAuthConfigBase(AuthConfigBase):
+        def __init__(self, token: str = "sensitive-secret"):
+            self.token = token
+
+        def __call__(self, request):
+            return request
+
+    incorrect_config: RESTAPIConfig = {
+        "client": {
+            "base_url": "https://api.example.com",
+            "auth": CustomAuthConfigBase(),
+        },
+        "resources": ["posts"],
+        "resource_defaults": "invalid_value",  # type: ignore[typeddict-item]
+    }
+    with pytest.raises(dlt.common.exceptions.DictValidationException) as e:
+        rest_api_source(incorrect_config)
+    assert (
+        re.search("sensitive-secret", str(e.value)) is None
+    ), "unexpectedly printed `sensitive-secret`"
 
 
 def test_validation_masks_auth_secrets() -> None:

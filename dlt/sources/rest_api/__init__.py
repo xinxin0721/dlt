@@ -387,6 +387,8 @@ def _mask_secrets(auth_config: AuthConfig) -> AuthConfig:
     # Here, we assume that OAuth2 and other custom classes that don't implement __get__()
     # also don't print secrets in __str__()
     # TODO: call auth_config.mask_secrets() when that is implemented
+    if isinstance(auth_config, AuthConfigBase):
+        return _mask_secrets_attrs(auth_config)
     return auth_config
 
 
@@ -396,6 +398,18 @@ def _mask_secrets_dict(auth_config: AuthConfig) -> AuthConfig:
             auth_config[sensitive_key] = _mask_secret(auth_config[sensitive_key])  # type: ignore[literal-required, index]
         except KeyError:
             continue
+    return auth_config
+
+
+def _mask_secrets_attrs(auth_config: AuthConfigBase) -> AuthConfigBase:
+    """Mask sensitive string attributes on custom AuthConfigBase subclasses."""
+    for sensitive_key in SENSITIVE_KEYS:
+        try:
+            value = getattr(auth_config, sensitive_key)
+        except (AttributeError, Exception):
+            continue
+        if isinstance(value, str):
+            setattr(auth_config, sensitive_key, _mask_secret(value))
     return auth_config
 
 
